@@ -6,7 +6,6 @@ export const openUiSettings = defineSettings({
   scope: "host",
   version: 1,
   schema: z.object({
-    autoInstructions: z.boolean().default(true),
     allowCdnLibraries: z.boolean().default(true),
     allowMapTilesAndPhotos: z.boolean().default(true),
     extraFolders: z.string().default(""),
@@ -16,7 +15,6 @@ export const openUiSettings = defineSettings({
 export type OpenUiSettingsValues = z.output<(typeof openUiSettings)["schema"]>;
 
 export const OPEN_UI_DEFAULT_SETTINGS: OpenUiSettingsValues = {
-  autoInstructions: true,
   allowCdnLibraries: true,
   allowMapTilesAndPhotos: true,
   extraFolders: "",

@@ -1,14 +1,78 @@
-import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { useRpc, useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import {
   SettingsAction,
   SettingsCard,
   SettingsInput,
+  SettingsRow,
   SettingsSection,
   SettingsSwitch,
 } from "@getpaseo/plugin/client/ui";
 import React from "react";
 import { Text, View } from "react-native";
+import { installSkillRpc, skillStatusRpc, type SkillState, type SkillStatus } from "../shared/rpc";
 import { openUiSettings } from "../shared/settings";
+
+const STATE_LABELS: Record<SkillState, string> = {
+  missing: "Not linked",
+  current: "Linked",
+  outdated: "Linked to an older copy of the plugin",
+  foreign: "A different folder is already here",
+};
+
+const OVERALL_MESSAGES: Record<SkillState, string> = {
+  missing: "Some agents cannot see the skill yet.",
+  current: "Every agent folder is linked.",
+  outdated: "A plugin update needs the links repaired.",
+  foreign: "An existing folder kept its place and was not touched.",
+};
+
+function AgentSkillSection({ theme }: { theme: PluginSurfaceProps["theme"] }) {
+  const fetchStatus = useRpc(skillStatusRpc);
+  const install = useRpc(installSkillRpc);
+  const [status, setStatus] = React.useState<SkillStatus | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [pending, setPending] = React.useState(false);
+
+  React.useEffect(() => {
+    let live = true;
+    fetchStatus({})
+      .then((next) => {
+        if (live) setStatus(next);
+      })
+      .catch((failure: unknown) => {
+        if (live) setError(failure instanceof Error ? failure.message : String(failure));
+      });
+    return () => {
+      live = false;
+    };
+  }, [fetchStatus]);
+
+  const installNow = React.useCallback(() => {
+    setPending(true);
+    setError(null);
+    install({})
+      .then((next) => setStatus(next))
+      .catch((failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)))
+      .finally(() => setPending(false));
+  }, [install]);
+
+  return (
+    <SettingsSection title="Agent skill">
+      <SettingsCard>
+        <SettingsAction
+          label="open-ui"
+          hint={status ? OVERALL_MESSAGES[status.state] : error ?? "Checking installed links…"}
+          actionLabel={pending ? "Installing…" : "Install / Repair skill"}
+          disabled={pending}
+          onPress={installNow}
+        />
+        {status?.targets.map((target) => (
+          <SettingsRow key={target.path} label={target.path} hint={STATE_LABELS[target.state]} />
+        ))}
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
 
 export function OpenUiSettingsScreen({ theme }: PluginSurfaceProps) {
   const settings = useSettings(openUiSettings);
@@ -34,18 +98,7 @@ export function OpenUiSettingsScreen({ theme }: PluginSurfaceProps) {
 
   return (
     <View style={{ gap: 16 }}>
-      <SettingsSection title="Agent instructions">
-        <SettingsCard>
-          <SettingsSwitch
-            label="Teach new agents Open UI"
-            hint="Adds a short system prompt that tells the agent to call open_ui_route before answering with an open-ui block."
-            value={values.autoInstructions}
-            onValueChange={(autoInstructions) => {
-              void save({ ...values, autoInstructions }, revision);
-            }}
-          />
-        </SettingsCard>
-      </SettingsSection>
+      <AgentSkillSection theme={theme} />
 
       <SettingsSection title="Libraries and network">
         <SettingsCard>

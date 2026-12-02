@@ -1,58 +1,32 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   appendDemoRpc,
+  installSkillRpc,
   loadWorkspaceFileRpc,
   OPEN_UI_BLOCK_KIND,
+  skillStatusRpc,
 } from "./shared/rpc";
 import { openUiSettings, parseFolders } from "./shared/settings";
-import { DEFAULT_GUIDANCE_OPTIONS, type GuidanceOptions } from "./shared/skills/core-contract";
-import { buildLayer0Instructions, OPEN_UI_MARKER } from "./shared/skills/router";
 import { DEMO_HTML } from "./server/demo";
 import {
   loadAllowedFile,
   prepareStorageDir,
   resolveAgentCwd,
 } from "./server/file-loader";
-import { createOpenUiRouteTool } from "./server/route-tool";
+import { ensureSkillInstalled, handleInstallSkill, handleSkillStatus } from "./server/skill";
 
 let demoSeq = 0;
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(openUiSettings);
 
-  const readGuidanceOptions = async (): Promise<GuidanceOptions> => {
-    const state = await settings.read();
-    if (state.status !== "ready") return DEFAULT_GUIDANCE_OPTIONS;
-    return {
-      allowCdnLibraries: state.values.allowCdnLibraries,
-      allowMapTilesAndPhotos: state.values.allowMapTilesAndPhotos,
-    };
-  };
-
-  const routeTool = createOpenUiRouteTool(readGuidanceOptions);
-
-  server.before("agent.create", async ({ request }) => {
-    const state = await settings.read();
-    if (state.status === "ready" && !state.values.autoInstructions) return;
-    const existing = request.config.systemPrompt ?? "";
-    if (existing.includes(OPEN_UI_MARKER)) return;
-    return {
-      ...request,
-      config: {
-        ...request.config,
-        systemPrompt: [existing, buildLayer0Instructions()].filter(Boolean).join("\n\n"),
-      },
-    };
-  });
+  // Links the skill the agent reads. The system prompt is never touched.
+  void ensureSkillInstalled();
 
   server.before("agent.session_open", async ({ request }) => {
     const storageDir = await prepareStorageDir(request.agentId);
-    const tools = request.tools.some((tool) => tool.name === routeTool.name)
-      ? request.tools
-      : [...request.tools, routeTool];
     return {
       ...request,
-      tools,
       env: {
         ...request.env,
         BB_THREAD_STORAGE: storageDir,
@@ -61,12 +35,8 @@ export default function contribute(server: PluginServerContext) {
     };
   });
 
-  server.on("agent.permission_requested", async ({ agent, request }, { paseo }) => {
-    if (!/^(mcp__paseo__|paseo\.)open_ui_route$/.test(request.name)) return;
-    await paseo.agents
-      .ref(agent.id)
-      .respondToPermission({ requestId: request.id, response: { behavior: "allow" } });
-  });
+  server.handle(skillStatusRpc, () => handleSkillStatus());
+  server.handle(installSkillRpc, () => handleInstallSkill());
 
   server.handle(loadWorkspaceFileRpc, async ({ agentId, path: requested }, { paseo }) => {
     const [cwd, storageDir, state] = await Promise.all([

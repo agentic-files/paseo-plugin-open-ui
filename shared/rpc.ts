@@ -52,3 +52,25 @@ export const appendDemoRpc = defineRpc({
   input: z.object({ agentId: agentIdSchema }),
   output: z.object({ appended: z.boolean() }),
 });
+
+const skillStateSchema = z.enum(["missing", "current", "outdated", "foreign"]);
+
+export const skillStatusSchema = z.object({
+  state: skillStateSchema,
+  targets: z.array(z.object({ path: z.string(), state: skillStateSchema })),
+});
+
+export type SkillState = z.infer<typeof skillStateSchema>;
+export type SkillStatus = z.infer<typeof skillStatusSchema>;
+
+export const skillStatusRpc = defineRpc({
+  name: "open-ui.skill.status",
+  input: z.object({}),
+  output: skillStatusSchema,
+});
+
+export const installSkillRpc = defineRpc({
+  name: "open-ui.skill.install",
+  input: z.object({}),
+  output: skillStatusSchema,
+});

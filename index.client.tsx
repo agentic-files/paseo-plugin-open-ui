@@ -11,7 +11,7 @@ import { OpenUiBlockRenderer } from "./client/renderer";
 import { OpenUiSettingsScreen } from "./client/settings";
 import { OpenUiTextItem } from "./client/text-item";
 
-const ROUTE_PROMPT = `For this request, call open_ui_route with a short task description and the closest category, follow the guidance it returns, then answer with one \`\`\`open-ui fenced block holding a self-contained HTML fragment. Do not repeat the UI content in prose.`;
+const ROUTE_PROMPT = `Use the open-ui skill for this request and answer with one \`\`\`open-ui fenced block holding a self-contained HTML fragment. Do not repeat the UI content in prose.`;
 
 export default function contribute(client: PluginClientContext) {
   client.addTimelineTransformer({

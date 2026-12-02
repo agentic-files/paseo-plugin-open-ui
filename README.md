@@ -42,20 +42,20 @@ The agent writes one ` ```open-ui ` block holding a self-contained HTML fragment
 </script>
 ~~~
 
-## Hierarchical router
+## Agent skill
 
-The system prompt stays small. It only tells the agent to call one tool, `open_ui_route`, before writing a block that benefits from a visual. The tool returns private guidance assembled from four skills:
+Open UI never modifies the agent system prompt and never injects a tool. It ships a hierarchical Agent Skill and links it into `~/.agents/skills/open-ui`, `~/.claude/skills/open-ui` and `~/.codex/skills/open-ui` when the plugin loads, and repoints those links when the plugin updates. Anything already at a link path is left untouched.
 
-- `core-contract`, always included: block contract, theme variables, SVG classes, host bridge and the library and map rules from settings.
-- `svg-diagrams` for architecture, flow, sequence, topology and mechanism diagrams.
-- `advanced-visualization` for charts, 3D, maps, itineraries and animation.
-- `interactive-tool` for calculators, simulators, planners, comparison tables and forms.
+`skills/open-ui/SKILL.md` is the only entry point. It routes the agent to one or more private references:
 
-Routing uses the category first and English or Chinese keywords as a supplement, so `comparison` plus "compare plans with a chart" loads both the interactive and chart guidance. Sub-skill names never reach the model as tools.
+- `references/core-contract.md`, always read: block contract, theme variables, SVG classes, host bridge and the library and map rules.
+- `references/svg-diagrams.md` for architecture, flow, sequence, topology and mechanism diagrams.
+- `references/advanced-visualization.md` for charts, 3D, maps, itineraries and animation.
+- `references/interactive-tool.md` for calculators, simulators, planners, comparison tables and forms.
 
 ## Slash commands
 
-- `/open-ui [prompt]` asks the agent to route and answer with an `open-ui` block.
+- `/open-ui [prompt]` asks the agent to use the `open-ui` skill and answer with an `open-ui` block.
 - `/open-ui-demo` inserts the built-in bill-splitter demo into the current chat.
 
 Command Center also has entries for the settings screen and the demo block.
@@ -76,7 +76,7 @@ Aliases exist as `window.sendPrompt`, `window.openLink`, `window.loadWorkspaceFi
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| Teach new agents Open UI | on | Injects the short routing prompt into new agents. |
+| Agent skill | linked on load | Shows the link status in `~/.agents`, `~/.claude` and `~/.codex`, with Install / Repair skill. |
 | Allow CDN libraries | on | Allows the import map for three, gsap, d3 and chart.js and scripts from the allowed CDNs. |
 | Allow map tiles and photos | on | Allows OpenStreetMap tiles and Wikimedia photos. |
 | Extra folders | empty | Comma-separated folders `loadWorkspaceFile` may read. |

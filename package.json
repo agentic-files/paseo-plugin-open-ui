@@ -17,7 +17,8 @@
     "index.server.ts",
     "client/",
     "server/",
-    "shared/"
+    "shared/",
+    "skills/"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
