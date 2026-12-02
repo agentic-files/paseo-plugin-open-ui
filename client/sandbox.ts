@@ -1,0 +1,413 @@
+import type { PluginTheme } from "@getpaseo/plugin";
+import {
+  FORM_STYLES_WITH_STAGGER_CSS,
+  IMPORTMAP_SCRIPT_TAG,
+  SVG_CLASSES_CSS,
+  THEME_CSS,
+} from "../shared/design-system";
+import { IDIOMORPH_JS } from "../shared/idiomorph-inline";
+import { TRIP_ANIMATOR_SCRIPT } from "../shared/trip-animator";
+
+export const OPEN_UI_MESSAGE_SOURCE = "paseo-open-ui";
+
+export const MIN_HEIGHT = 60;
+export const MAX_HEIGHT = 4000;
+
+const CDN_ORIGINS = [
+  "https://esm.sh",
+  "https://cdnjs.cloudflare.com",
+  "https://cdn.jsdelivr.net",
+  "https://unpkg.com",
+] as const;
+
+const MAP_ORIGINS = [
+  "https://tile.openstreetmap.org",
+  "https://*.tile.openstreetmap.org",
+  "https://basemap.nationalmap.gov",
+  "https://upload.wikimedia.org",
+  "https://thumb.wikimedia.org",
+  "https://commons.wikimedia.org",
+] as const;
+
+const PREVIEW_CSP_META =
+  `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'">`;
+
+/** Clamps a reported iframe height, rejecting values that are not finite numbers. */
+export function clampHeight(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.round(value)));
+}
+
+export function buildCspMeta(options: {
+  allowCdnLibraries: boolean;
+  allowMapTilesAndPhotos: boolean;
+}): string {
+  const script = ["'unsafe-inline'"];
+  const style = ["'unsafe-inline'"];
+  const img = ["data:", "blob:"];
+  const font = ["data:"];
+  const connect: string[] = [];
+
+  if (options.allowCdnLibraries) {
+    script.push(...CDN_ORIGINS);
+    style.push(...CDN_ORIGINS);
+    font.push(...CDN_ORIGINS);
+    connect.push(...CDN_ORIGINS);
+  }
+  if (options.allowMapTilesAndPhotos) {
+    img.push("https:");
+    connect.push(...MAP_ORIGINS);
+  }
+
+  const directives = [
+    "default-src 'none'",
+    `script-src ${script.join(" ")}`,
+    `style-src ${style.join(" ")}`,
+    `img-src ${img.join(" ")}`,
+    `font-src ${font.join(" ")}`,
+    "media-src data: blob:",
+    connect.length > 0 ? `connect-src ${connect.join(" ")}` : "connect-src 'none'",
+  ];
+  return `<meta http-equiv="Content-Security-Policy" content="${directives.join("; ")}">`;
+}
+
+function colorChannel(value: number): number {
+  const scaled = value / 255;
+  return scaled <= 0.03928 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4;
+}
+
+function colorLuminance(color: string): number | null {
+  const value = color.trim();
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value);
+  if (hex !== null) {
+    const digits = hex[1] ?? "";
+    const full =
+      digits.length === 3
+        ? digits
+            .split("")
+            .map((digit) => digit + digit)
+            .join("")
+        : digits;
+    const r = Number.parseInt(full.slice(0, 2), 16);
+    const g = Number.parseInt(full.slice(2, 4), 16);
+    const b = Number.parseInt(full.slice(4, 6), 16);
+    return 0.2126 * colorChannel(r) + 0.7152 * colorChannel(g) + 0.0722 * colorChannel(b);
+  }
+  const rgb = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(value);
+  if (rgb !== null) {
+    return (
+      0.2126 * colorChannel(Number(rgb[1])) +
+      0.7152 * colorChannel(Number(rgb[2])) +
+      0.0722 * colorChannel(Number(rgb[3]))
+    );
+  }
+  return null;
+}
+
+/** Maps Paseo theme colors to the design system CSS variables, plus the matching color scheme. */
+export function buildThemeOverrideCss(theme: PluginTheme): string {
+  const colors = theme.colors;
+  const luminance = colorLuminance(colors.surface0);
+  const scheme = luminance !== null && luminance < 0.5 ? "dark" : "light";
+  const vars: Record<string, string> = {
+    "--color-background-primary": colors.surface0,
+    "--color-background-secondary": colors.surface1,
+    "--color-background-tertiary": colors.surface2,
+    "--color-text-primary": colors.foreground,
+    "--color-text-secondary": colors.foregroundMuted,
+    "--color-text-tertiary": colors.foregroundMuted,
+    "--color-border-primary": colors.border,
+    "--color-border-secondary": colors.border,
+    "--color-border-tertiary": colors.border,
+  };
+  const declarations = Object.entries(vars)
+    .map(([name, value]) => `  ${name}: ${value};`)
+    .join("\n");
+  return `:root {\n  color-scheme: ${scheme};\n${declarations}\n}`;
+}
+
+function designStyles(theme: PluginTheme): string {
+  return [
+    `<style>${THEME_CSS}</style>`,
+    `<style>${SVG_CLASSES_CSS}</style>`,
+    `<style>${FORM_STYLES_WITH_STAGGER_CSS}</style>`,
+    `<style>${buildThemeOverrideCss(theme)}</style>`,
+  ].join("\n");
+}
+
+/** True when the fragment is already a full HTML document rather than a body fragment. */
+function isFullDocument(code: string): boolean {
+  return /<html[\s>]/i.test(code) || /<head[\s>]/i.test(code);
+}
+
+function withInjectedHead(code: string, head: string): string {
+  const openingHead = /<head([^>]*)>/i.exec(code);
+  if (openingHead !== null) {
+    return code.replace(openingHead[0], `${openingHead[0]}\n${head}`);
+  }
+  const openingHtml = /<html([^>]*)>/i.exec(code);
+  if (openingHtml !== null) {
+    return code.replace(openingHtml[0], `${openingHtml[0]}\n<head>\n${head}\n</head>`);
+  }
+  return code;
+}
+
+function documentShell(head: string, body: string): string {
+  return [
+    "<!doctype html>",
+    '<html lang="en">',
+    "<head>",
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    head,
+    "</head>",
+    "<body>",
+    body,
+    "</body>",
+    "</html>",
+  ].join("\n");
+}
+
+function previewScript(channelId: string): string {
+  return `<script>
+(function () {
+  var SOURCE = ${JSON.stringify(OPEN_UI_MESSAGE_SOURCE)};
+  var CHANNEL = ${JSON.stringify(channelId)};
+  function post(message) {
+    message.source = SOURCE;
+    message.channelId = CHANNEL;
+    window.parent.postMessage(message, "*");
+  }
+  function applyHead(html) {
+    var previous = document.querySelectorAll("style[data-open-ui-stream]");
+    for (var i = 0; i < previous.length; i += 1) previous[i].remove();
+    var template = document.createElement("template");
+    template.innerHTML = html || "";
+    var styles = template.content.querySelectorAll("style");
+    for (var j = 0; j < styles.length; j += 1) {
+      var style = document.createElement("style");
+      style.setAttribute("data-open-ui-stream", "1");
+      style.textContent = styles[j].textContent;
+      document.head.appendChild(style);
+    }
+  }
+  var lastHeight = -1;
+  function report() {
+    var body = document.body;
+    var height = Math.ceil(
+      Math.max(
+        document.documentElement.getBoundingClientRect().height,
+        body ? body.getBoundingClientRect().height : 0
+      )
+    );
+    if (!isFinite(height) || height <= 0 || height === lastHeight) return;
+    lastHeight = height;
+    post({ type: "resize", height: height });
+  }
+  window.addEventListener("message", function (event) {
+    var data = event.data;
+    if (!data || data.source !== SOURCE || data.channelId !== CHANNEL) return;
+    if (data.type !== "preview-update") return;
+    applyHead(data.headHtml || "");
+    if (typeof Idiomorph !== "undefined") {
+      Idiomorph.morph(document.body, data.bodyHtml || "", { morphStyle: "innerHTML" });
+    }
+    report();
+  });
+  var observer = new ResizeObserver(report);
+  observer.observe(document.documentElement);
+  document.addEventListener("DOMContentLoaded", function () {
+    if (document.body) observer.observe(document.body);
+    post({ type: "preview-ready" });
+    report();
+  });
+  window.addEventListener("load", report);
+})();
+</script>`;
+}
+
+function bridgeScript(channelId: string): string {
+  return `<script>
+(function () {
+  var SOURCE = ${JSON.stringify(OPEN_UI_MESSAGE_SOURCE)};
+  var CHANNEL = ${JSON.stringify(channelId)};
+  var pending = new Map();
+  var sequence = 0;
+  function post(message) {
+    message.source = SOURCE;
+    message.channelId = CHANNEL;
+    window.parent.postMessage(message, "*");
+  }
+  function request(type, payload) {
+    return new Promise(function (resolve, reject) {
+      var requestId = "req-" + (++sequence) + "-" + Math.random().toString(36).slice(2);
+      pending.set(requestId, { resolve: resolve, reject: reject });
+      var message = { type: type, requestId: requestId };
+      for (var key in payload) message[key] = payload[key];
+      post(message);
+    });
+  }
+  window.addEventListener("message", function (event) {
+    var data = event.data;
+    if (!data || data.source !== SOURCE || data.channelId !== CHANNEL) return;
+    if (data.type !== "response") return;
+    var entry = pending.get(data.requestId);
+    if (!entry) return;
+    pending.delete(data.requestId);
+    if (data.ok) entry.resolve(data.data);
+    else entry.reject(new Error(data.error || "Request failed"));
+  });
+  function sendPrompt(text) {
+    return request("send-prompt", { text: String(text) });
+  }
+  function openLink(url) {
+    return request("open-link", { url: String(url) });
+  }
+  function loadWorkspaceFile(path) {
+    return request("load-file", { path: String(path) });
+  }
+  window.openUI = { sendPrompt: sendPrompt, openLink: openLink, loadWorkspaceFile: loadWorkspaceFile };
+  window.sendPrompt = sendPrompt;
+  window.openLink = openLink;
+  window.loadWorkspaceFile = loadWorkspaceFile;
+  window.Websandbox = {
+    connection: {
+      remote: {
+        sendPrompt: function (input) {
+          return sendPrompt(input && input.text != null ? input.text : input);
+        },
+        openLink: function (input) {
+          return openLink(input && input.url != null ? input.url : input);
+        }
+      }
+    }
+  };
+  document.addEventListener(
+    "click",
+    function (event) {
+      var target = event.target;
+      var anchor = target && target.closest ? target.closest("a[href]") : null;
+      if (!anchor) return;
+      var href = anchor.getAttribute("href") || "";
+      if (!/^https?:/i.test(href)) return;
+      event.preventDefault();
+      openLink(href).catch(function () {});
+    },
+    true
+  );
+  var lastHeight = -1;
+  function report() {
+    var body = document.body;
+    var height = Math.ceil(
+      Math.max(
+        document.documentElement.getBoundingClientRect().height,
+        body ? body.getBoundingClientRect().height : 0
+      )
+    );
+    if (!isFinite(height) || height <= 0 || height === lastHeight) return;
+    lastHeight = height;
+    post({ type: "resize", height: height });
+  }
+  var observer = new ResizeObserver(report);
+  observer.observe(document.documentElement);
+  document.addEventListener("DOMContentLoaded", function () {
+    if (document.body) observer.observe(document.body);
+    report();
+  });
+  window.addEventListener("load", report);
+  window.addEventListener("error", function (event) {
+    post({ type: "runtime-error", message: String((event && event.message) || "Script error") });
+  });
+  window.addEventListener("unhandledrejection", function (event) {
+    var reason = event && event.reason;
+    post({
+      type: "runtime-error",
+      message: String(reason && reason.message ? reason.message : reason)
+    });
+  });
+})();
+</script>`;
+}
+
+const STANDALONE_BRIDGE = `<script>
+(function () {
+  window.openUI = {
+    sendPrompt: function () {
+      return Promise.reject(new Error("This exported page has no agent to send a prompt to."));
+    },
+    openLink: function (url) {
+      window.open(String(url), "_blank", "noopener");
+      return Promise.resolve(true);
+    },
+    loadWorkspaceFile: function () {
+      return Promise.resolve({ ok: false, error: "This exported page cannot read workspace files." });
+    }
+  };
+  window.sendPrompt = window.openUI.sendPrompt;
+  window.openLink = window.openUI.openLink;
+  window.loadWorkspaceFile = window.openUI.loadWorkspaceFile;
+  window.Websandbox = {
+    connection: {
+      remote: {
+        sendPrompt: function (input) {
+          return window.openUI.sendPrompt(input && input.text != null ? input.text : input);
+        },
+        openLink: function (input) {
+          return window.openUI.openLink(input && input.url != null ? input.url : input);
+        }
+      }
+    }
+  };
+})();
+</script>`;
+
+/** Streaming preview document. The host sends preview-update messages into it. */
+export function buildPreviewSrcdoc(theme: PluginTheme, channelId: string): string {
+  return documentShell(
+    [
+      PREVIEW_CSP_META,
+      designStyles(theme),
+      `<script>${IDIOMORPH_JS}</script>`,
+      previewScript(channelId),
+    ].join("\n"),
+    "",
+  );
+}
+
+export interface SandboxOptions {
+  theme: PluginTheme;
+  channelId: string;
+  allowCdnLibraries: boolean;
+  allowMapTilesAndPhotos: boolean;
+}
+
+/** Final sandboxed document with the CSP, optional libraries, the host bridge and the user fragment. */
+export function buildFinalSrcdoc(code: string, options: SandboxOptions): string {
+  const head = [
+    buildCspMeta(options),
+    options.allowCdnLibraries ? IMPORTMAP_SCRIPT_TAG : "",
+    options.allowCdnLibraries ? TRIP_ANIMATOR_SCRIPT : "",
+    designStyles(options.theme),
+    bridgeScript(options.channelId),
+  ]
+    .filter((part) => part !== "")
+    .join("\n");
+  return isFullDocument(code) ? withInjectedHead(code, head) : documentShell(head, code);
+}
+
+/** Self-contained downloadable document with a local bridge stub that never talks to a host. */
+export function buildStandaloneExportHtml(
+  code: string,
+  options: Omit<SandboxOptions, "channelId">,
+): string {
+  const head = [
+    buildCspMeta(options),
+    options.allowCdnLibraries ? IMPORTMAP_SCRIPT_TAG : "",
+    options.allowCdnLibraries ? TRIP_ANIMATOR_SCRIPT : "",
+    designStyles(options.theme),
+    STANDALONE_BRIDGE,
+  ]
+    .filter((part) => part !== "")
+    .join("\n");
+  return isFullDocument(code) ? withInjectedHead(code, head) : documentShell(head, code);
+}

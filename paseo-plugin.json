@@ -1,0 +1,8 @@
+{
+  "id": "open-ui",
+  "name": "Open UI",
+  "description": "Agents answer with interactive HTML, SVG diagrams, charts, maps and tools rendered inline in the chat.",
+  "requirements": {
+    "paseo": ">=0.14.0"
+  }
+}
