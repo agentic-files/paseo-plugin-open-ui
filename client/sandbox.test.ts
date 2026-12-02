@@ -142,6 +142,25 @@ describe("buildPreviewSrcdoc", () => {
     const html = buildPreviewSrcdoc(buildThemeOverrideCss(lightTheme), "channel-1");
     expect(html).toContain("--color-background-primary: #ffffff;");
   });
+
+  it("measures content height rather than the iframe viewport", () => {
+    const html = buildPreviewSrcdoc(lightTheme, "channel-1");
+    expect(html).toContain("body.scrollHeight");
+    expect(html).toContain("body.offsetHeight");
+    expect(html).toContain("document.documentElement.scrollHeight");
+    expect(html).not.toContain("documentElement.getBoundingClientRect().height");
+    expect(html).toContain("new MutationObserver");
+    expect(html).toContain("requestAnimationFrame");
+    expect(html).toContain("document.fonts.ready");
+  });
+
+  it("resets the base document box so tall content can grow the frame", () => {
+    const html = buildPreviewSrcdoc(lightTheme, "channel-1");
+    expect(html).toContain("html, body {");
+    expect(html).toContain("height: auto;");
+    expect(html).toContain("overflow-x: hidden;");
+    expect(html).toContain("padding: 12px;");
+  });
 });
 
 describe("buildFinalSrcdoc", () => {
@@ -213,6 +232,33 @@ describe("buildFinalSrcdoc", () => {
     expect(html).toMatch(/<html>\s*<head>/);
     expect(html.match(/<html[\s>]/gi) ?? []).toHaveLength(1);
     expect(html).toContain("window.Websandbox");
+  });
+
+  it("measures content height rather than the iframe viewport", () => {
+    const html = buildFinalSrcdoc("<p>x</p>", {
+      theme: lightTheme,
+      channelId: "channel-2",
+      ...bothDenied,
+    });
+    expect(html).toContain("body.scrollHeight");
+    expect(html).toContain("body.offsetHeight");
+    expect(html).toContain("document.documentElement.scrollHeight");
+    expect(html).not.toContain("documentElement.getBoundingClientRect().height");
+    expect(html).toContain("new MutationObserver");
+    expect(html).toContain("requestAnimationFrame");
+    expect(html).toContain("document.fonts.ready");
+  });
+
+  it("resets the base document box so tall content can grow the frame", () => {
+    const html = buildFinalSrcdoc("<p>x</p>", {
+      theme: lightTheme,
+      channelId: "channel-2",
+      ...bothDenied,
+    });
+    expect(html).toContain("html, body {");
+    expect(html).toContain("height: auto;");
+    expect(html).toContain("overflow-x: hidden;");
+    expect(html).toContain("padding: 12px;");
   });
 });
 

@@ -156,8 +156,22 @@ const MORPH_ENTER_CSS = `
 }
 `;
 
+const BASE_RESET_CSS = `
+html, body {
+  margin: 0;
+  padding: 0;
+  height: auto;
+  overflow-x: hidden;
+  box-sizing: border-box;
+}
+body {
+  padding: 12px;
+}
+`;
+
 function designStyles(themeCss: string): string {
   return [
+    `<style>${BASE_RESET_CSS}</style>`,
     `<style>${THEME_CSS}</style>`,
     `<style>${SVG_CLASSES_CSS}</style>`,
     `<style>${FORM_STYLES_WITH_STAGGER_CSS}</style>`,
@@ -243,17 +257,30 @@ function previewScript(channelId: string): string {
     });
   }
   var lastHeight = -1;
-  function report() {
+  function measureHeight() {
     var body = document.body;
-    var height = Math.ceil(
-      Math.max(
-        document.documentElement.getBoundingClientRect().height,
-        body ? body.getBoundingClientRect().height : 0
-      )
+    if (!body) {
+      return document.documentElement ? document.documentElement.scrollHeight : 0;
+    }
+    return Math.max(
+      body.scrollHeight,
+      body.offsetHeight,
+      body.getBoundingClientRect().height
     );
+  }
+  function report() {
+    var height = Math.ceil(measureHeight());
     if (!isFinite(height) || height <= 0 || height === lastHeight) return;
     lastHeight = height;
     post({ type: "resize", height: height });
+  }
+  var reportFrame = 0;
+  function scheduleReport() {
+    if (reportFrame) return;
+    reportFrame = window.requestAnimationFrame(function () {
+      reportFrame = 0;
+      report();
+    });
   }
   window.addEventListener("message", function (event) {
     var data = event.data;
@@ -264,12 +291,31 @@ function previewScript(channelId: string): string {
     report();
   });
   var observer = new ResizeObserver(report);
-  observer.observe(document.documentElement);
-  document.addEventListener("DOMContentLoaded", function () {
-    if (document.body) observer.observe(document.body);
-    post({ type: "preview-ready" });
+  function watch() {
+    var body = document.body;
+    if (!body) return;
+    observer.observe(body);
+    if (typeof MutationObserver !== "undefined") {
+      var mutations = new MutationObserver(scheduleReport);
+      mutations.observe(body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["style", "class"]
+      });
+    }
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(report);
+  }
+  function onReady() {
+    watch();
     report();
-  });
+    post({ type: "preview-ready" });
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", onReady);
+  } else {
+    onReady();
+  }
   window.addEventListener("load", report);
 })();
 </script>`;
@@ -345,25 +391,57 @@ function bridgeScript(channelId: string): string {
     true
   );
   var lastHeight = -1;
-  function report() {
+  function measureHeight() {
     var body = document.body;
-    var height = Math.ceil(
-      Math.max(
-        document.documentElement.getBoundingClientRect().height,
-        body ? body.getBoundingClientRect().height : 0
-      )
+    if (!body) {
+      return document.documentElement ? document.documentElement.scrollHeight : 0;
+    }
+    return Math.max(
+      body.scrollHeight,
+      body.offsetHeight,
+      body.getBoundingClientRect().height
     );
+  }
+  function report() {
+    var height = Math.ceil(measureHeight());
     if (!isFinite(height) || height <= 0 || height === lastHeight) return;
     lastHeight = height;
     post({ type: "resize", height: height });
   }
+  var reportFrame = 0;
+  function scheduleReport() {
+    if (reportFrame) return;
+    reportFrame = window.requestAnimationFrame(function () {
+      reportFrame = 0;
+      report();
+    });
+  }
   var observer = new ResizeObserver(report);
-  observer.observe(document.documentElement);
-  document.addEventListener("DOMContentLoaded", function () {
-    if (document.body) observer.observe(document.body);
+  function watch() {
+    var body = document.body;
+    if (!body) return;
+    observer.observe(body);
+    if (typeof MutationObserver !== "undefined") {
+      var mutations = new MutationObserver(scheduleReport);
+      mutations.observe(body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["style", "class"]
+      });
+    }
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(report);
+  }
+  function onReady() {
+    watch();
     report();
     post({ type: "final-ready" });
-  });
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", onReady);
+  } else {
+    onReady();
+  }
   window.addEventListener("load", function () {
     report();
     post({ type: "final-ready" });

@@ -117,6 +117,7 @@ export function OpenUiBlockRenderer({
   const finalIframeRef = useRef<HTMLIFrameElement | null>(null);
   const completeOnMount = useRef(complete);
   const heightRef = useRef(INITIAL_HEIGHT);
+  const finalRevealedRef = useRef(false);
   const lastPreviewAt = useRef(0);
   const pushPreviewRef = useRef<() => void>(() => {});
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -134,8 +135,10 @@ export function OpenUiBlockRenderer({
       clearTimeout(finalFallbackTimer.current);
       finalFallbackTimer.current = null;
     }
+    if (finalRevealedRef.current) return;
     const final = finalIframeRef.current;
     if (final === null) return;
+    finalRevealedRef.current = true;
     final.style.position = "static";
     final.style.inset = "auto";
     final.style.height = `${heightRef.current}px`;
@@ -173,6 +176,7 @@ export function OpenUiBlockRenderer({
     if (container === null || finalIframeRef.current !== null) return;
 
     const overlay = previewIframeRef.current !== null;
+    finalRevealedRef.current = false;
     const iframe = createSandboxIframe("allow-scripts allow-downloads");
     if (overlay) {
       iframe.style.position = "absolute";
@@ -292,6 +296,7 @@ export function OpenUiBlockRenderer({
         case "resize": {
           const next = clampHeight(data.height);
           if (next === null) return;
+          heightRef.current = next;
           setHeight(next);
           const target = fromFinal ? final : preview;
           if (target !== null) target.style.height = `${next}px`;
