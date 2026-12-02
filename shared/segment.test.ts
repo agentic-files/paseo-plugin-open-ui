@@ -79,6 +79,34 @@ describe("segmentMessage", () => {
     ]);
   });
 
+  it("accepts legacy app fences from the genui plugin", () => {
+    const text = ["Before.", `${fence}app`, "<p>Legacy</p>", fence, "After."].join("\n");
+    expect(segmentMessage(text)).toEqual([
+      { kind: "text", text: "Before." },
+      { kind: "fence", code: "<p>Legacy</p>", complete: true, fenceIndex: 0 },
+      { kind: "text", text: "After." },
+    ]);
+  });
+
+  it("accepts legacy app fences case-insensitively and while streaming", () => {
+    const text = [`${fence}APP`, "<div>partial"].join("\n");
+    expect(segmentMessage(text)).toEqual([
+      { kind: "fence", code: "<div>partial", complete: false, fenceIndex: 0 },
+    ]);
+  });
+
+  it("maps a legacy app fence to an open-ui block in the timeline", () => {
+    const text = [`${fence}app`, "<p>Legacy</p>", fence].join("\n");
+    expect(splitTimelineMessage(text, "complete", "m1")?.items).toEqual([
+      {
+        type: "plugin",
+        kind: "open-ui:block",
+        version: 1,
+        data: { code: "<p>Legacy</p>", complete: true, fenceIndex: 0, messageId: "m1" },
+      },
+    ]);
+  });
+
   it("tolerates trailing spaces on the closing fence", () => {
     const text = [`${fence}open-ui`, "x", `${fence}   `].join("\n");
     expect(segmentMessage(text)).toEqual([

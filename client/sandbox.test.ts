@@ -92,6 +92,23 @@ describe("buildThemeOverrideCss", () => {
   it("detects a dark surface", () => {
     expect(buildThemeOverrideCss(darkTheme)).toContain("color-scheme: dark;");
   });
+
+  it("maps theme colors to the legacy genui variables for app fences", () => {
+    const css = buildThemeOverrideCss(lightTheme);
+    expect(css).toContain("--background: #ffffff;");
+    expect(css).toContain("--card: #f7f6f3;");
+    expect(css).toContain("--muted: #efeee9;");
+    expect(css).toContain("--border: #e1e0da;");
+    expect(css).toContain("--foreground: #1a1a1a;");
+    expect(css).toContain("--muted-foreground: #73726c;");
+    expect(css).toContain("--subtle-foreground: #73726c;");
+    expect(css).toContain("--primary: #185fa5;");
+    expect(css).toContain("--primary-foreground: #ffffff;");
+    expect(css).toContain("--accent: #185fa5;");
+    expect(css).toContain("--success: #3b6d11;");
+    expect(css).toContain("--warning: #854f0b;");
+    expect(css).toContain("--destructive: #a32d2d;");
+  });
 });
 
 describe("buildPreviewSrcdoc", () => {

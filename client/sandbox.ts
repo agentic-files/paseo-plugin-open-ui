@@ -104,7 +104,8 @@ function colorLuminance(color: string): number | null {
   return null;
 }
 
-/** Maps Paseo theme colors to the design system CSS variables, plus the matching color scheme. */
+/** Maps Paseo theme colors to the design system CSS variables, plus the matching color scheme.
+ * The unprefixed variables are the legacy set emitted by paseo-plugin-genui for ```app blocks. */
 export function buildThemeOverrideCss(theme: PluginTheme): string {
   const colors = theme.colors;
   const luminance = colorLuminance(colors.surface0);
@@ -119,6 +120,19 @@ export function buildThemeOverrideCss(theme: PluginTheme): string {
     "--color-border-primary": colors.border,
     "--color-border-secondary": colors.border,
     "--color-border-tertiary": colors.border,
+    "--background": colors.surface0,
+    "--card": colors.surface1,
+    "--muted": colors.surface2,
+    "--border": colors.border,
+    "--foreground": colors.foreground,
+    "--muted-foreground": colors.foregroundMuted,
+    "--subtle-foreground": colors.foregroundMuted,
+    "--primary": colors.accent,
+    "--primary-foreground": colors.accentForeground,
+    "--accent": colors.accent,
+    "--success": colors.statusSuccess,
+    "--warning": colors.statusWarning,
+    "--destructive": colors.statusDanger,
   };
   const declarations = Object.entries(vars)
     .map(([name, value]) => `  ${name}: ${value};`)

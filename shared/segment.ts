@@ -11,7 +11,7 @@ export type MessageSegment =
     };
 
 const FENCE_OPEN = /^ {0,3}(`{3,})(.*)$/;
-const OPEN_UI_INFO = /^open-ui\s*$/i;
+const OPEN_UI_INFO = /^(?:open-ui|app)\s*$/i;
 
 function closingFor(markerLength: number): RegExp {
   return new RegExp(`^ {0,3}\`{${markerLength},}\\s*$`);
@@ -20,7 +20,9 @@ function closingFor(markerLength: number): RegExp {
 /**
  * Splits a message into markdown text and open-ui code blocks, tolerating an
  * unclosed fence while streaming. CRLF is normalized, and an ```open-ui example
- * nested inside another fenced block stays prose.
+ * nested inside another fenced block stays prose. Legacy ```app blocks from the
+ * earlier genui plugin are treated as open-ui, since historical chats still
+ * contain them.
  */
 export function segmentMessage(text: string): MessageSegment[] {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
