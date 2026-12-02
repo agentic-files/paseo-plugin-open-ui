@@ -1,8 +1,8 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
-export const OPEN_UI_BLOCK_KIND = "open-ui:block";
-export const OPEN_UI_TEXT_KIND = "open-ui:text";
+export const OPEN_UI_BLOCK_KIND = "open-ui-block";
+export const OPEN_UI_TEXT_KIND = "open-ui-text";
 
 export const openUiBlockDataSchema = z.object({
   code: z.string(),

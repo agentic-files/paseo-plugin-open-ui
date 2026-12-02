@@ -100,7 +100,7 @@ describe("segmentMessage", () => {
     expect(splitTimelineMessage(text, "complete", "m1")?.items).toEqual([
       {
         type: "plugin",
-        kind: "open-ui:block",
+        kind: "open-ui-block",
         version: 1,
         data: { code: "<p>Legacy</p>", complete: true, fenceIndex: 0, messageId: "m1" },
       },
@@ -169,19 +169,19 @@ describe("splitTimelineMessage", () => {
       items: [
         {
           type: "plugin",
-          kind: "open-ui:text",
+          kind: "open-ui-text",
           version: 1,
           data: { text: "Intro", phase: "streaming" },
         },
         {
           type: "plugin",
-          kind: "open-ui:block",
+          kind: "open-ui-block",
           version: 1,
           data: { code: "<p>One</p>", complete: true, fenceIndex: 0, messageId: "m1" },
         },
         {
           type: "plugin",
-          kind: "open-ui:text",
+          kind: "open-ui-text",
           version: 1,
           data: { text: "End", phase: "streaming" },
         },
