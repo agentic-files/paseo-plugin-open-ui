@@ -140,12 +140,28 @@ export function buildThemeOverrideCss(theme: PluginTheme): string {
   return `:root {\n  color-scheme: ${scheme};\n${declarations}\n}`;
 }
 
-function designStyles(theme: PluginTheme): string {
+const MORPH_ENTER_CSS = `
+.morph-enter {
+  animation: open-ui-morph-enter 180ms ease-out;
+}
+@keyframes open-ui-morph-enter {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+`;
+
+function designStyles(themeCss: string): string {
   return [
     `<style>${THEME_CSS}</style>`,
     `<style>${SVG_CLASSES_CSS}</style>`,
     `<style>${FORM_STYLES_WITH_STAGGER_CSS}</style>`,
-    `<style>${buildThemeOverrideCss(theme)}</style>`,
+    `<style>${themeCss}</style>`,
   ].join("\n");
 }
 
@@ -192,7 +208,11 @@ function previewScript(channelId: string): string {
     message.channelId = CHANNEL;
     window.parent.postMessage(message, "*");
   }
+  var lastHeadHtml = null;
+  var lastBodyHtml = null;
   function applyHead(html) {
+    if (html === lastHeadHtml) return;
+    lastHeadHtml = html;
     var previous = document.querySelectorAll("style[data-open-ui-stream]");
     for (var i = 0; i < previous.length; i += 1) previous[i].remove();
     var template = document.createElement("template");
@@ -204,6 +224,23 @@ function previewScript(channelId: string): string {
       style.textContent = styles[j].textContent;
       document.head.appendChild(style);
     }
+  }
+  function markNewNode(node) {
+    if (node.nodeType !== 1) return node;
+    node.classList.add("morph-enter");
+    node.addEventListener("animationend", function () {
+      node.classList.remove("morph-enter");
+    });
+    return node;
+  }
+  function applyBody(html) {
+    if (html === lastBodyHtml) return;
+    lastBodyHtml = html;
+    if (typeof Idiomorph === "undefined") return;
+    Idiomorph.morph(document.body, html, {
+      morphStyle: "innerHTML",
+      callbacks: { beforeNodeAdded: markNewNode }
+    });
   }
   var lastHeight = -1;
   function report() {
@@ -223,9 +260,7 @@ function previewScript(channelId: string): string {
     if (!data || data.source !== SOURCE || data.channelId !== CHANNEL) return;
     if (data.type !== "preview-update") return;
     applyHead(data.headHtml || "");
-    if (typeof Idiomorph !== "undefined") {
-      Idiomorph.morph(document.body, data.bodyHtml || "", { morphStyle: "innerHTML" });
-    }
+    applyBody(data.bodyHtml || "");
     report();
   });
   var observer = new ResizeObserver(report);
@@ -327,8 +362,12 @@ function bridgeScript(channelId: string): string {
   document.addEventListener("DOMContentLoaded", function () {
     if (document.body) observer.observe(document.body);
     report();
+    post({ type: "final-ready" });
   });
-  window.addEventListener("load", report);
+  window.addEventListener("load", function () {
+    report();
+    post({ type: "final-ready" });
+  });
   window.addEventListener("error", function (event) {
     post({ type: "runtime-error", message: String((event && event.message) || "Script error") });
   });
@@ -376,11 +415,13 @@ const STANDALONE_BRIDGE = `<script>
 </script>`;
 
 /** Streaming preview document. The host sends preview-update messages into it. */
-export function buildPreviewSrcdoc(theme: PluginTheme, channelId: string): string {
+export function buildPreviewSrcdoc(theme: PluginTheme | string, channelId: string): string {
+  const themeCss = typeof theme === "string" ? theme : buildThemeOverrideCss(theme);
   return documentShell(
     [
       PREVIEW_CSP_META,
-      designStyles(theme),
+      designStyles(themeCss),
+      `<style>${MORPH_ENTER_CSS}</style>`,
       `<script>${IDIOMORPH_JS}</script>`,
       previewScript(channelId),
     ].join("\n"),
@@ -395,13 +436,29 @@ export interface SandboxOptions {
   allowMapTilesAndPhotos: boolean;
 }
 
+export interface SandboxCssOptions {
+  themeCss: string;
+  channelId: string;
+  allowCdnLibraries: boolean;
+  allowMapTilesAndPhotos: boolean;
+}
+
+type ThemeSource = { theme: PluginTheme } | { themeCss: string };
+
+function resolveThemeCss(options: ThemeSource): string {
+  return "themeCss" in options ? options.themeCss : buildThemeOverrideCss(options.theme);
+}
+
 /** Final sandboxed document with the CSP, optional libraries, the host bridge and the user fragment. */
-export function buildFinalSrcdoc(code: string, options: SandboxOptions): string {
+export function buildFinalSrcdoc(
+  code: string,
+  options: SandboxOptions | SandboxCssOptions,
+): string {
   const head = [
     buildCspMeta(options),
     options.allowCdnLibraries ? IMPORTMAP_SCRIPT_TAG : "",
     options.allowCdnLibraries ? TRIP_ANIMATOR_SCRIPT : "",
-    designStyles(options.theme),
+    designStyles(resolveThemeCss(options)),
     bridgeScript(options.channelId),
   ]
     .filter((part) => part !== "")
@@ -412,13 +469,13 @@ export function buildFinalSrcdoc(code: string, options: SandboxOptions): string 
 /** Self-contained downloadable document with a local bridge stub that never talks to a host. */
 export function buildStandaloneExportHtml(
   code: string,
-  options: Omit<SandboxOptions, "channelId">,
+  options: Omit<SandboxOptions, "channelId"> | Omit<SandboxCssOptions, "channelId">,
 ): string {
   const head = [
     buildCspMeta(options),
     options.allowCdnLibraries ? IMPORTMAP_SCRIPT_TAG : "",
     options.allowCdnLibraries ? TRIP_ANIMATOR_SCRIPT : "",
-    designStyles(options.theme),
+    designStyles(resolveThemeCss(options)),
     STANDALONE_BRIDGE,
   ]
     .filter((part) => part !== "")

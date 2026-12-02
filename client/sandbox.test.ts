@@ -130,6 +130,18 @@ describe("buildPreviewSrcdoc", () => {
     expect(html).not.toContain("https://esm.sh");
     expect(html).not.toContain("https://tile.openstreetmap.org");
   });
+
+  it("caches the streamed head and body before touching the DOM", () => {
+    const html = buildPreviewSrcdoc(lightTheme, "channel-1");
+    expect(html).toContain("lastHeadHtml");
+    expect(html).toContain("lastBodyHtml");
+    expect(html).toContain("morph-enter");
+  });
+
+  it("accepts precomputed theme CSS", () => {
+    const html = buildPreviewSrcdoc(buildThemeOverrideCss(lightTheme), "channel-1");
+    expect(html).toContain("--color-background-primary: #ffffff;");
+  });
 });
 
 describe("buildFinalSrcdoc", () => {
@@ -155,6 +167,24 @@ describe("buildFinalSrcdoc", () => {
     });
     expect(html).not.toContain('type="importmap"');
     expect(html).not.toContain("createTripAnimator");
+  });
+
+  it("signals final-ready so the host can cross-swap iframes without a flash", () => {
+    const html = buildFinalSrcdoc("<p>x</p>", {
+      theme: lightTheme,
+      channelId: "channel-2",
+      ...bothAllowed,
+    });
+    expect(html).toContain('"final-ready"');
+  });
+
+  it("accepts precomputed theme CSS", () => {
+    const html = buildFinalSrcdoc("<p>x</p>", {
+      themeCss: buildThemeOverrideCss(darkTheme),
+      channelId: "channel-2",
+      ...bothAllowed,
+    });
+    expect(html).toContain("color-scheme: dark;");
   });
 
   it("injects into a full document head instead of nesting html in body", () => {

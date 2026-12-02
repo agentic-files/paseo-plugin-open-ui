@@ -15,6 +15,7 @@ import {
   buildFinalSrcdoc,
   buildPreviewSrcdoc,
   buildStandaloneExportHtml,
+  buildThemeOverrideCss,
   clampHeight,
   OPEN_UI_MESSAGE_SOURCE,
 } from "./sandbox";
@@ -23,8 +24,19 @@ const INITIAL_HEIGHT = 160;
 const PREVIEW_THROTTLE_MS = 250;
 
 interface IframeContainer {
-  innerHTML: string;
   appendChild(child: HTMLIFrameElement): void;
+}
+
+function createSandboxIframe(sandbox: string): HTMLIFrameElement {
+  const iframe = document.createElement("iframe");
+  iframe.title = "Open UI";
+  iframe.setAttribute("sandbox", sandbox);
+  iframe.setAttribute("referrerpolicy", "no-referrer");
+  iframe.style.width = "100%";
+  iframe.style.border = "0";
+  iframe.style.display = "block";
+  iframe.style.background = "transparent";
+  return iframe;
 }
 
 function createChannelId(): string {
@@ -101,62 +113,116 @@ export function OpenUiBlockRenderer({
   const [showSource, setShowSource] = useState(false);
 
   const containerRef = useRef<View | null>(null);
-  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const finalIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const completeOnMount = useRef(complete);
+  const heightRef = useRef(INITIAL_HEIGHT);
   const lastPreviewAt = useRef(0);
   const pushPreviewRef = useRef<() => void>(() => {});
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const finalFallbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const themeCss = buildThemeOverrideCss(theme);
   const finalCode = complete ? code : "";
 
   useEffect(() => {
-    if (!supported) return;
-    setRuntimeError(null);
+    heightRef.current = height;
+  }, [height]);
+
+  const revealFinal = useCallback(() => {
+    if (finalFallbackTimer.current !== null) {
+      clearTimeout(finalFallbackTimer.current);
+      finalFallbackTimer.current = null;
+    }
+    const final = finalIframeRef.current;
+    if (final === null) return;
+    final.style.position = "static";
+    final.style.inset = "auto";
+    final.style.height = `${heightRef.current}px`;
+    final.style.opacity = "1";
+    final.style.pointerEvents = "auto";
+    const preview = previewIframeRef.current;
+    if (preview !== null) {
+      preview.remove();
+      previewIframeRef.current = null;
+    }
+  }, []);
+
+  // Completion is read from a ref so the preview is never torn down mid-stream.
+  useEffect(() => {
+    if (!supported || completeOnMount.current) return;
     const container = containerRef.current as unknown as IframeContainer | null;
-    if (container === null) return;
+    if (container === null || previewIframeRef.current !== null) return;
 
-    const iframe = document.createElement("iframe");
-    iframe.title = "Open UI";
-    iframe.setAttribute("sandbox", complete ? "allow-scripts allow-downloads" : "allow-scripts");
-    iframe.setAttribute("referrerpolicy", "no-referrer");
-    iframe.style.width = "100%";
-    iframe.style.height = `${height}px`;
-    iframe.style.border = "0";
-    iframe.style.display = "block";
-    iframe.style.background = "transparent";
-    iframe.srcdoc = complete
-      ? buildFinalSrcdoc(finalCode, {
-          theme,
-          channelId,
-          allowCdnLibraries: values.allowCdnLibraries,
-          allowMapTilesAndPhotos: values.allowMapTilesAndPhotos,
-        })
-      : buildPreviewSrcdoc(theme, channelId);
-
-    container.innerHTML = "";
+    const iframe = createSandboxIframe("allow-scripts");
+    iframe.style.height = `${heightRef.current}px`;
+    iframe.srcdoc = buildPreviewSrcdoc(themeCss, channelId);
     container.appendChild(iframe);
-    iframeRef.current = iframe;
+    previewIframeRef.current = iframe;
     setFrameReady(true);
 
     return () => {
-      iframeRef.current = null;
-      setFrameReady(false);
+      if (previewIframeRef.current === iframe) previewIframeRef.current = null;
       iframe.remove();
     };
-    // Streaming code changes are pushed into the preview, never recreated here.
+  }, [supported, themeCss, channelId]);
+
+  useEffect(() => {
+    if (!supported || !complete) return;
+    const container = containerRef.current as unknown as IframeContainer | null;
+    if (container === null || finalIframeRef.current !== null) return;
+
+    const overlay = previewIframeRef.current !== null;
+    const iframe = createSandboxIframe("allow-scripts allow-downloads");
+    if (overlay) {
+      iframe.style.position = "absolute";
+      iframe.style.inset = "0";
+      iframe.style.height = "100%";
+      iframe.style.opacity = "0";
+      iframe.style.pointerEvents = "none";
+    } else {
+      iframe.style.height = `${heightRef.current}px`;
+    }
+    iframe.srcdoc = buildFinalSrcdoc(finalCode, {
+      themeCss,
+      channelId,
+      allowCdnLibraries: values.allowCdnLibraries,
+      allowMapTilesAndPhotos: values.allowMapTilesAndPhotos,
+    });
+    container.appendChild(iframe);
+    finalIframeRef.current = iframe;
+    setFrameReady(true);
+
+    if (overlay) {
+      finalFallbackTimer.current = setTimeout(() => {
+        finalFallbackTimer.current = null;
+        revealFinal();
+      }, 300);
+    }
+
+    return () => {
+      if (finalFallbackTimer.current !== null) {
+        clearTimeout(finalFallbackTimer.current);
+        finalFallbackTimer.current = null;
+      }
+      if (finalIframeRef.current === iframe) finalIframeRef.current = null;
+      iframe.remove();
+    };
   }, [
     supported,
     complete,
     finalCode,
-    theme,
+    themeCss,
     channelId,
     values.allowCdnLibraries,
     values.allowMapTilesAndPhotos,
+    revealFinal,
   ]);
 
   useEffect(() => {
     if (!supported || !frameReady || complete) return;
     const send = () => {
-      const iframe = iframeRef.current;
+      const iframe = previewIframeRef.current;
       if (iframe?.contentWindow == null) return;
       const headHtml = extractCompleteStyles(code);
       const bodyHtml = processPartialHtml(code);
@@ -198,15 +264,18 @@ export function OpenUiBlockRenderer({
   useEffect(() => {
     if (!supported) return;
     const onMessage = (event: MessageEvent) => {
-      const iframe = iframeRef.current;
-      if (iframe === null || event.source !== iframe.contentWindow) return;
+      const preview = previewIframeRef.current;
+      const final = finalIframeRef.current;
+      const fromPreview = preview !== null && event.source === preview.contentWindow;
+      const fromFinal = final !== null && event.source === final.contentWindow;
+      if (!fromPreview && !fromFinal) return;
       const data = event.data as Record<string, unknown> | null;
       if (data === null || typeof data !== "object") return;
       if (data.source !== OPEN_UI_MESSAGE_SOURCE || data.channelId !== channelId) return;
 
       const reply = (ok: boolean, payload: Record<string, unknown> = {}) => {
-        if (typeof data.requestId !== "string") return;
-        iframe.contentWindow?.postMessage(
+        if (typeof data.requestId !== "string" || event.source === null) return;
+        (event.source as Window).postMessage(
           {
             source: OPEN_UI_MESSAGE_SOURCE,
             channelId,
@@ -224,7 +293,9 @@ export function OpenUiBlockRenderer({
           const next = clampHeight(data.height);
           if (next === null) return;
           setHeight(next);
-          iframe.style.height = `${next}px`;
+          const target = fromFinal ? final : preview;
+          if (target !== null) target.style.height = `${next}px`;
+          if (fromFinal) revealFinal();
           return;
         }
         case "send-prompt": {
@@ -265,7 +336,11 @@ export function OpenUiBlockRenderer({
           return;
         }
         case "preview-ready": {
-          pushPreviewRef.current();
+          if (fromPreview) pushPreviewRef.current();
+          return;
+        }
+        case "final-ready": {
+          if (fromFinal) revealFinal();
           return;
         }
         default:
@@ -275,7 +350,7 @@ export function OpenUiBlockRenderer({
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [agentId, channelId, loadFile, paseo, supported]);
+  }, [agentId, channelId, loadFile, paseo, revealFinal, supported]);
 
   const askToFix = useCallback(async () => {
     if (runtimeError === null) return;
@@ -287,12 +362,12 @@ export function OpenUiBlockRenderer({
   const exportHtml = useCallback(() => {
     downloadHtml(
       buildStandaloneExportHtml(code, {
-        theme,
+        themeCss,
         allowCdnLibraries: values.allowCdnLibraries,
         allowMapTilesAndPhotos: values.allowMapTilesAndPhotos,
       }),
     );
-  }, [code, theme, values.allowCdnLibraries, values.allowMapTilesAndPhotos]);
+  }, [code, themeCss, values.allowCdnLibraries, values.allowMapTilesAndPhotos]);
 
   const border = useMemo(
     () => ({ borderColor: theme.colors.border, borderWidth: StyleSheet.hairlineWidth }),
@@ -327,7 +402,10 @@ export function OpenUiBlockRenderer({
           ...border,
         }}
       >
-        <View ref={containerRef} style={{ width: "100%", minHeight: INITIAL_HEIGHT }} />
+        <View
+          ref={containerRef}
+          style={{ width: "100%", minHeight: INITIAL_HEIGHT, position: "relative" }}
+        />
         {!complete && !hasPreview ? (
           <Text
             style={{
