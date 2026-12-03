@@ -9,6 +9,7 @@ import {
   clampHeight,
   MAX_HEIGHT,
   MIN_HEIGHT,
+  rewriteLocalImageSrcs,
 } from "./sandbox";
 
 const lightTheme: PluginTheme = {
@@ -163,6 +164,67 @@ describe("buildPreviewSrcdoc", () => {
   });
 });
 
+describe("rewriteLocalImageSrcs", () => {
+  it("moves a relative path into data-open-ui-src", () => {
+    expect(rewriteLocalImageSrcs('<img src="charts/revenue.png" alt="x">')).toBe(
+      '<img data-open-ui-src="charts/revenue.png" alt="x">',
+    );
+    expect(rewriteLocalImageSrcs("<img src='shot.png'>")).toBe('<img data-open-ui-src="shot.png">');
+  });
+
+  it("moves an absolute path and keeps its leading slash", () => {
+    expect(rewriteLocalImageSrcs('<img src="/tmp/a.png">')).toBe(
+      '<img data-open-ui-src="/tmp/a.png">',
+    );
+  });
+
+  it("strips a file:// prefix", () => {
+    expect(rewriteLocalImageSrcs('<img src="file:///tmp/a.png">')).toBe(
+      '<img data-open-ui-src="/tmp/a.png">',
+    );
+    expect(rewriteLocalImageSrcs('<img src="file:///tmp/a%20b.png">')).toBe(
+      '<img data-open-ui-src="/tmp/a b.png">',
+    );
+  });
+
+  it("keeps the thread storage prefix for the host to expand", () => {
+    expect(rewriteLocalImageSrcs('<img src="$PASEO_THREAD_STORAGE/shot.png">')).toBe(
+      '<img data-open-ui-src="$PASEO_THREAD_STORAGE/shot.png">',
+    );
+  });
+
+  it("leaves remote and inline sources alone", () => {
+    for (const src of [
+      "https://example.com/a.png",
+      "http://example.com/a.png",
+      "data:image/png;base64,AAAA",
+      "blob:abc",
+      "//cdn.example.com/a.png",
+      "#anchor",
+    ]) {
+      expect(rewriteLocalImageSrcs(`<img src="${src}">`)).toBe(`<img src="${src}">`);
+    }
+  });
+
+  it("keeps an existing data-open-ui-src untouched", () => {
+    expect(rewriteLocalImageSrcs('<img data-open-ui-src="a.png" src="b.png">')).toBe(
+      '<img data-open-ui-src="a.png" src="b.png">',
+    );
+  });
+
+  it("does not touch paths inside script or style blocks", () => {
+    const html = [
+      '<script>var tpl = \'<img src="in-script.png">\';</script>',
+      '<style>/* <img src="in-style.png"> */</style>',
+      '<img src="real.png">',
+    ].join("\n");
+    const out = rewriteLocalImageSrcs(html);
+    expect(out).toContain('<img src="in-script.png">');
+    expect(out).toContain('<img src="in-style.png">');
+    expect(out).toContain('<img data-open-ui-src="real.png">');
+  });
+});
+
 describe("buildFinalSrcdoc", () => {
   it("injects the CSP, bridge and user fragment", () => {
     const html = buildFinalSrcdoc("<p>Hello</p>", {
@@ -195,6 +257,31 @@ describe("buildFinalSrcdoc", () => {
       ...bothAllowed,
     });
     expect(html).toContain('"final-ready"');
+  });
+
+  it("rewrites local image sources before the browser can request them", () => {
+    const html = buildFinalSrcdoc('<img src="chart.png" alt="c">', {
+      theme: lightTheme,
+      channelId: "channel-img",
+      ...bothDenied,
+    });
+    expect(html).toContain('<img data-open-ui-src="chart.png" alt="c">');
+    expect(html).not.toContain('<img src="chart.png"');
+  });
+
+  it("hydrates local images through the bridge and grows the frame after paint", () => {
+    const html = buildFinalSrcdoc("<p>x</p>", {
+      theme: lightTheme,
+      channelId: "channel-img",
+      ...bothDenied,
+    });
+    expect(html).toContain("function hydrateImages");
+    expect(html).toContain("data-open-ui-loaded");
+    expect(html).toContain("data-open-ui-loading");
+    expect(html).toContain("data-open-ui-error");
+    expect(html).toContain('attributeFilter: ["style", "class", "src", "data-open-ui-src"]');
+    expect(html).toContain('img.addEventListener("load"');
+    expect(html).toContain("loadWorkspaceFile(localPath(source))");
   });
 
   it("accepts precomputed theme CSS", () => {

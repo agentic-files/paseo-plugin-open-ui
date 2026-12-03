@@ -32,6 +32,24 @@ SVG helpers are also injected. Use `.c-purple .c-teal .c-coral .c-pink .c-gray .
 
 Aliases exist as `window.sendPrompt`, `window.openLink`, `window.loadWorkspaceFile` and `Websandbox.connection.remote.sendPrompt({ text })` or `openLink({ url })`. Prefer `window.openUI`.
 
+## Images
+
+To embed a local or remote-host image, write a plain `<img>` tag and let the host inline it. Workspace relative or absolute paths, `$PASEO_THREAD_STORAGE/...` and `/tmp/...` all work.
+
+```html
+<img src="charts/revenue.png" alt="Revenue by quarter">
+<img data-open-ui-src="/tmp/screenshot.png" alt="Screenshot">
+```
+
+The host bridge fetches the file from the agent's machine and replaces the source with a `data:` URL, up to 10 MB. Do not paste raw base64 image blobs into the reply.
+
+`window.openUI.loadWorkspaceFile(path)` resolves to one of these shapes:
+
+- `{ ok: true, type: "image", dataUrl, mimeType }`
+- `{ ok: true, type: "json", json }`
+- `{ ok: true, type: "text", text }`
+- `{ ok: false, error }`
+
 ## Libraries
 
 The host may provide an import map for the bare specifiers `three`, `gsap`, `d3` and `chart.js`. When CDN libraries are turned off in Open UI settings, build everything with HTML, CSS, SVG and vanilla JavaScript, and load no remote scripts, styles, fonts or modules. When they are on, other remote scripts and styles may only come from `cdnjs.cloudflare.com`, `esm.sh`, `cdn.jsdelivr.net` and `unpkg.com`.

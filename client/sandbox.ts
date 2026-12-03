@@ -140,6 +140,57 @@ export function buildThemeOverrideCss(theme: PluginTheme): string {
   return `:root {\n  color-scheme: ${scheme};\n${declarations}\n}`;
 }
 
+const REMOTE_SRC = /^(?:https?:|data:|blob:)/i;
+
+function isNonLocalSrc(value: string): boolean {
+  const trimmed = value.trim();
+  return (
+    trimmed === "" ||
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("#") ||
+    REMOTE_SRC.test(trimmed)
+  );
+}
+
+function fileUrlToPath(value: string): string {
+  if (!/^file:\/\//i.test(value)) return value;
+  const rest = value.slice("file://".length);
+  try {
+    return decodeURIComponent(rest);
+  } catch {
+    return rest;
+  }
+}
+
+function escapeAttribute(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+}
+
+const PROTECTED_BLOCK = /(<script\b[^>]*>[\s\S]*?(?:<\/script\s*>|$)|<style\b[^>]*>[\s\S]*?(?:<\/style\s*>|$))/gi;
+const IMG_TAG = /<img\b[^>]*>/gi;
+const SRC_ATTRIBUTE = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
+
+function rewriteImgTag(tag: string): string {
+  if (/\bdata-open-ui-src\b/i.test(tag)) return tag;
+  const match = SRC_ATTRIBUTE.exec(tag);
+  if (match === null) return tag;
+  const raw = match[1] ?? match[2] ?? "";
+  if (isNonLocalSrc(raw)) return tag;
+  const local = fileUrlToPath(raw.trim());
+  return tag.replace(match[0], () => `data-open-ui-src="${escapeAttribute(local)}"`);
+}
+
+/** Moves local image paths into data-open-ui-src so the bridge loads them before the browser
+ * fires a 404. Script and style contents are left alone, since a path there is a JS string. */
+export function rewriteLocalImageSrcs(html: string): string {
+  return html
+    .split(PROTECTED_BLOCK)
+    .map((part) =>
+      /^<(?:script|style)\b/i.test(part) ? part : part.replace(IMG_TAG, rewriteImgTag),
+    )
+    .join("");
+}
+
 const MORPH_ENTER_CSS = `
 .morph-enter {
   animation: open-ui-morph-enter 180ms ease-out;
@@ -416,20 +467,93 @@ function bridgeScript(channelId: string): string {
       report();
     });
   }
+  var REMOTE = /^(https?:|data:|blob:)/i;
+  function isLocalSrc(value) {
+    var trimmed = String(value || "").trim();
+    if (trimmed === "" || trimmed.indexOf("//") === 0 || trimmed.charAt(0) === "#") return false;
+    return !REMOTE.test(trimmed);
+  }
+  function localPath(value) {
+    var path = String(value || "").trim();
+    if (/^file:\\/\\//i.test(path)) {
+      path = path.slice(7);
+      try {
+        path = decodeURIComponent(path);
+      } catch (error) {
+        // A malformed escape is passed through as-is so the host can report it.
+      }
+    }
+    return path;
+  }
+  function hydrateImage(img) {
+    if (!img || img.nodeType !== 1 || img.tagName !== "IMG") return;
+    if (img.hasAttribute("data-open-ui-loaded") || img.hasAttribute("data-open-ui-loading")) return;
+    var source = img.getAttribute("data-open-ui-src");
+    var src = img.getAttribute("src");
+    if (src !== null && isLocalSrc(src)) {
+      source = src.trim();
+      img.removeAttribute("src");
+      img.setAttribute("data-open-ui-src", source);
+    }
+    if (source === null || !isLocalSrc(source)) return;
+    img.setAttribute("data-open-ui-loading", "1");
+    loadWorkspaceFile(localPath(source)).then(
+      function (res) {
+        if (res && res.ok && res.type === "image" && res.dataUrl) {
+          img.addEventListener("load", function () { scheduleReport(); }, { once: true });
+          img.src = res.dataUrl;
+          img.setAttribute("data-open-ui-loaded", "1");
+          img.removeAttribute("data-open-ui-loading");
+          scheduleReport();
+          return;
+        }
+        img.removeAttribute("data-open-ui-loading");
+        img.setAttribute("data-open-ui-error", (res && res.error) || "Failed to load image");
+        scheduleReport();
+      },
+      function (error) {
+        img.removeAttribute("data-open-ui-loading");
+        img.setAttribute(
+          "data-open-ui-error",
+          String((error && error.message) || error || "Failed to load image")
+        );
+        scheduleReport();
+      }
+    );
+  }
+  function hydrateImages(root) {
+    if (!root) return;
+    if (root.nodeType === 1 && root.tagName === "IMG") hydrateImage(root);
+    if (!root.querySelectorAll) return;
+    var images = root.querySelectorAll("img");
+    for (var i = 0; i < images.length; i += 1) hydrateImage(images[i]);
+  }
   var observer = new ResizeObserver(report);
   function watch() {
     var body = document.body;
     if (!body) return;
     observer.observe(body);
     if (typeof MutationObserver !== "undefined") {
-      var mutations = new MutationObserver(scheduleReport);
+      var mutations = new MutationObserver(function (records) {
+        for (var i = 0; i < records.length; i += 1) {
+          var record = records[i];
+          if (record.type === "attributes") {
+            hydrateImage(record.target);
+            continue;
+          }
+          var added = record.addedNodes || [];
+          for (var j = 0; j < added.length; j += 1) hydrateImages(added[j]);
+        }
+        scheduleReport();
+      });
       mutations.observe(body, {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ["style", "class"]
+        attributeFilter: ["style", "class", "src", "data-open-ui-src"]
       });
     }
+    hydrateImages(body);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(report);
   }
   function onReady() {
@@ -541,7 +665,8 @@ export function buildFinalSrcdoc(
   ]
     .filter((part) => part !== "")
     .join("\n");
-  return isFullDocument(code) ? withInjectedHead(code, head) : documentShell(head, code);
+  const fragment = rewriteLocalImageSrcs(code);
+  return isFullDocument(fragment) ? withInjectedHead(fragment, head) : documentShell(head, fragment);
 }
 
 /** Self-contained downloadable document with a local bridge stub that never talks to a host. */

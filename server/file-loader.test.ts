@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { loadAllowedFile, MAX_FILE_BYTES, type LoadFileOptions } from "./file-loader";
+import { loadAllowedFile, MAX_FILE_BYTES, MAX_IMAGE_BYTES, type LoadFileOptions } from "./file-loader";
 
 let root: string;
 let outsideDir: string;
@@ -21,6 +21,8 @@ beforeAll(async () => {
   await writeFile(path.join(root, "broken.json"), "{not json");
   await writeFile(path.join(root, "pixel.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   await writeFile(path.join(root, "big.txt"), Buffer.alloc(MAX_FILE_BYTES + 1, 97));
+  await writeFile(path.join(root, "big.png"), Buffer.alloc(MAX_FILE_BYTES + 1024, 97));
+  await writeFile(path.join(root, "huge.png"), Buffer.alloc(MAX_IMAGE_BYTES + 1, 97));
   await writeFile(path.join(storage, "thread.txt"), "thread\n");
   await writeFile(path.join(outsideDir, "secret.txt"), "secret\n");
   await writeFile(path.join(extraDir, "extra.txt"), "extra\n");
@@ -105,6 +107,50 @@ describe("loadAllowedFile", () => {
     const result = await loadAllowedFile("big.txt", options);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toContain("limit");
+  });
+
+  it("allows a larger image than text under the image limit", async () => {
+    const image = await loadAllowedFile("big.png", options);
+    expect(image).toMatchObject({ ok: true, type: "image", mimeType: "image/png" });
+
+    const text = await loadAllowedFile("big.txt", options);
+    expect(text.ok).toBe(false);
+  });
+
+  it("rejects an image over the image limit", async () => {
+    const result = await loadAllowedFile("huge.png", options);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain(`${MAX_IMAGE_BYTES}`);
+  });
+
+  it("honors an explicit maxBytes for images", async () => {
+    const result = await loadAllowedFile("big.png", { ...options, maxBytes: MAX_FILE_BYTES });
+    expect(result.ok).toBe(false);
+  });
+
+  it("normalizes a file:// url before the root checks", async () => {
+    const url = `file://${path.join(root, "notes.txt")}`;
+    await expect(loadAllowedFile(url, options)).resolves.toEqual({
+      ok: true,
+      type: "text",
+      text: "hello\n",
+    });
+    await expect(loadAllowedFile("file://$PASEO_THREAD_STORAGE/thread.txt", options)).resolves.toEqual(
+      { ok: true, type: "text", text: "thread\n" },
+    );
+  });
+
+  it("rejects a file:// url outside every allowed root", async () => {
+    const outside = await loadAllowedFile("file:///etc/passwd", options);
+    expect(outside.ok).toBe(false);
+
+    const secret = await loadAllowedFile(`file://${path.join(outsideDir, "secret.txt")}`, options);
+    expect(secret.ok).toBe(false);
+  });
+
+  it("rejects traversal hidden in a file:// url", async () => {
+    const result = await loadAllowedFile("file://$PASEO_THREAD_STORAGE/../../secret.txt", options);
+    expect(result.ok).toBe(false);
   });
 
   it("reports a missing file", async () => {

@@ -8,6 +8,7 @@ import type { LoadedFile } from "../shared/rpc";
 type PaseoApi = PluginHandlerContext["paseo"];
 
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 const STORAGE_PREFIXES = ["$BB_THREAD_STORAGE/", "$PASEO_THREAD_STORAGE/"] as const;
 
@@ -49,6 +50,24 @@ function isInside(root: string, target: string): boolean {
 
 function hasTraversal(requested: string): boolean {
   return requested.split(/[\\/]/).some((segment) => segment === "..");
+}
+
+function normalizeRequested(requested: string): string {
+  if (!/^file:\/\//i.test(requested)) return requested;
+  const rest = requested.slice("file://".length);
+  try {
+    return decodeURIComponent(rest);
+  } catch {
+    return rest;
+  }
+}
+
+function extensionOf(requested: string): string {
+  return /\.([^./\\]+)$/.exec(requested)?.[1]?.toLowerCase() ?? "";
+}
+
+function byteLimitFor(requested: string): number {
+  return IMAGE_TYPES[extensionOf(requested)] === undefined ? MAX_FILE_BYTES : MAX_IMAGE_BYTES;
 }
 
 function rootsOf(options: LoadFileOptions): string[] {
@@ -103,7 +122,7 @@ async function readConfined(
       return { ok: false, error: `${info.size} bytes is over the ${maxBytes}-byte limit` };
     }
     const bytes = await handle.readFile();
-    const extension = /\.([^./\\]+)$/.exec(requested)?.[1]?.toLowerCase() ?? "";
+    const extension = extensionOf(requested);
     const mimeType = IMAGE_TYPES[extension];
     if (mimeType !== undefined) {
       return { ok: true, type: "image", dataUrl: `data:${mimeType};base64,${bytes.toString("base64")}`, mimeType };
@@ -128,17 +147,18 @@ export async function loadAllowedFile(
   requested: string,
   options: LoadFileOptions,
 ): Promise<LoadedFile> {
-  if (requested.trim() === "") return { ok: false, error: "a file path is required" };
-  if (hasTraversal(requested)) return { ok: false, error: REFUSAL };
+  const normalized = normalizeRequested(requested);
+  if (normalized.trim() === "") return { ok: false, error: "a file path is required" };
+  if (hasTraversal(normalized)) return { ok: false, error: REFUSAL };
 
   const roots = rootsOf(options);
-  const maxBytes = options.maxBytes ?? MAX_FILE_BYTES;
+  const maxBytes = options.maxBytes ?? byteLimitFor(normalized);
   let missing: LoadedFile | undefined;
 
-  for (const target of candidateTargets(requested, options)) {
+  for (const target of candidateTargets(normalized, options)) {
     const root = roots.find((candidate) => isInside(candidate, target));
     if (root === undefined) continue;
-    const result = await readConfined(root, target, requested, maxBytes);
+    const result = await readConfined(root, target, normalized, maxBytes);
     if (result.ok) return result;
     // A bare relative name may live in the workspace or the thread storage, so
     // only a real read failure stops the search.
