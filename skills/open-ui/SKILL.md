@@ -1,11 +1,13 @@
 ---
 name: open-ui
-description: Answer with an interactive HTML/SVG block rendered inline in the Paseo chat. Use for architecture, flow, sequence or mechanism diagrams, charts and data comparisons, 3D scenes, maps and trip itineraries, and calculators, planners, forms or simulators the user can operate.
+description: Answer with an interactive HTML/SVG block rendered inline in the Paseo chat. Default to plain text, and do not use this skill for text-only answers, explanations, summaries, lists, code or simple tables. Use it only when an intuitive animation, diagram, image, chart, map, 3D scene or interactive tool clearly beats text, since each block costs tokens and rendering time.
 ---
 
 # Open UI
 
-Use Open UI when the reader sees the answer faster than they read it. Answer ordinary questions, code and short explanations directly, and keep a simple table as text.
+Default to plain text. Never wrap prose, bullet lists, summaries or simple tables in an `open-ui` block.
+
+An `open-ui` block costs tokens and rendering time, so reach for one only when an intuitive animation, visual diagram, chart or interactive control explains the idea, or lets the user manipulate it, clearly better than words.
 
 ## Route
 
